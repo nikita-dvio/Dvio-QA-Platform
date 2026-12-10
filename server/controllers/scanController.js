@@ -7,6 +7,83 @@ import Website from "../models/Website.js";
 import { generateScanReport } from "../services/reportGenerator.js";
 import { scanDirectory, isSafeFileName } from "../utils/scanFiles.js";
 
+const classifyScanError = (error) => {
+  const raw = String(error?.message || "");
+  const message = raw.toLowerCase();
+
+  if (message.includes("timed out") || message.includes("timeout") || message.includes("navigation")) {
+    return {
+      status: 504,
+      code: "PAGE_TIMEOUT",
+      message: "The website took too long to respond. Please try again later.",
+    };
+  }
+
+  if (
+    message.includes("cert") ||
+    message.includes("certificate") ||
+    message.includes("ssl") ||
+    message.includes("tls")
+  ) {
+    return {
+      status: 502,
+      code: "SSL_ERROR",
+      message: "The website has an invalid or unavailable SSL certificate.",
+    };
+  }
+
+  if (
+    message.includes("net::err") ||
+    message.includes("dns") ||
+    message.includes("name_not_resolved") ||
+    message.includes("could not be reached")
+  ) {
+    return {
+      status: 502,
+      code: "PAGE_UNREACHABLE",
+      message: "The website could not be reached from the scanner.",
+    };
+  }
+
+  if (message.includes("unsafe") || message.includes("blocked") || message.includes("access denied")) {
+    return {
+      status: 400,
+      code: "UNSAFE_URL",
+      message: "This URL is blocked because it is unsafe or cannot be scanned.",
+    };
+  }
+
+  if (message.includes("invalid") || message.includes("unsupported protocol")) {
+    return {
+      status: 400,
+      code: "INVALID_URL",
+      message: "Please provide a valid public HTTP or HTTPS website URL.",
+    };
+  }
+
+  if (message.includes("403") || message.includes("401")) {
+    return {
+      status: 502,
+      code: "ACCESS_DENIED_BY_TARGET",
+      message: "The website blocked automated access. The scan may need a login or developer permission.",
+    };
+  }
+
+  if (message.includes("http") || message.includes("status")) {
+    return {
+      status: 502,
+      code: "HTTP_ERROR",
+      message: "The website returned an HTTP error, so the page could not be inspected.",
+    };
+  }
+
+  return {
+    status: 400,
+    code: "SCAN_FAILED",
+    message: "The website scan could not be completed.",
+  };
+};
+
 // @desc    Start a website scan
 // @route   POST /api/scans/:websiteId
 // @access  Private
@@ -26,10 +103,13 @@ export const startScan = async (req, res) => {
     });
   } catch (error) {
     console.error("Start scan error:", error.message);
+    const scanError = classifyScanError(error);
 
-    return res.status(400).json({
+    return res.status(scanError.status).json({
       success: false,
-      message: error.message || "Unable to complete website scan.",
+      code: scanError.code,
+      message: scanError.message,
+      details: process.env.NODE_ENV === "development" ? error.message : undefined,
     });
   }
 };

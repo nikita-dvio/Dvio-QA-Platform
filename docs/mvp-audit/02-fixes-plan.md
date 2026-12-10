@@ -1,5 +1,33 @@
 # DViO QA MVP - Fixes Plan
 
+## Implementation status
+
+Presentation-ready implementation completed:
+
+- Phase 1: out-of-scope responsive and performance findings removed from the active scan; single-page scope disclaimer added to UI and Word reports.
+- Phase 2: scan failures now return classified API errors and the dashboard displays the actual backend reason instead of a generic terminal-message alert.
+- Phase 3: canonical URL, heading-hierarchy, and broken-image checks added; existing title, meta-description, H1, missing-alt, and link checks retained.
+- Phase 4: basic JSON-LD extraction and validation added for invalid JSON, missing `@context`, missing `@type`, empty blocks, and detected schema types.
+- Link reports now show checked, not-checked, blocked, skipped, and working/broken totals.
+- `/sitemap.xml` discovery and sitemap-index support added.
+- Each sitemap page is inspected as a separate page.
+- Findings are de-duplicated within their page instead of across unrelated pages.
+- Word and dashboard reports include a page inventory.
+
+Verified:
+
+- Frontend production build passes.
+- Backend modified files pass Node syntax checks.
+- Former active responsive/performance finding codes are no longer produced.
+
+Remaining before production:
+
+- run end-to-end browser scans against controlled public test pages
+- add automated ownership and scanner tests
+- verify screenshots and Word report downloads
+- apply initial registered-URL safety validation before Playwright opens the browser
+- add bounded multi-page crawling only after the single-page MVP is stable
+
 ## Priority 1: Make the current scan truthful and understandable
 
 1. Add clear scan stages: validating URL, opening page, inspecting page, checking links, generating report, and completed or failed.

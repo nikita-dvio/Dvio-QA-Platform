@@ -45,11 +45,19 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
   };
 
   /** Load the page, collect data and take the overview screenshot. */
-  const inspect = async () => {
-    const response = await page.goto(websiteUrl, {
+  let pageIndex = 0;
+  let evidenceIndex = 0;
+
+  const inspect = async (targetUrl = websiteUrl) => {
+    pageIndex += 1;
+    const response = await page.goto(targetUrl, {
       waitUntil: "domcontentloaded",
       timeout: 20000,
     });
+    const httpStatus = response?.status() || null;
+    if (httpStatus && httpStatus >= 400) {
+      throw new Error(`HTTP ${httpStatus}: The website returned an error page.`);
+    }
     await page.waitForLoadState("load", { timeout: 10000 }).catch(() => {});
 
     // Scroll through the page so lazy-loaded images are really loaded
@@ -87,6 +95,7 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
         hasAlt: img.hasAttribute("alt"),
         decorative: img.getAttribute("role") === "presentation" || img.getAttribute("aria-hidden") === "true",
         visible: visible(img),
+        broken: img.complete && img.naturalWidth === 0,
       }));
       mark(
         Array.from(document.querySelectorAll("img")).filter(
@@ -124,6 +133,16 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
       const h1s = Array.from(document.querySelectorAll("h1"));
       if (h1s.length > 1) mark(h1s, "multiple-h1");
 
+      const headingElements = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+      const headingHierarchy = headingElements.map((heading) => ({
+        level: Number(heading.tagName.slice(1)),
+        text: text(heading),
+      }));
+
+      const jsonLdScripts = Array.from(
+        document.querySelectorAll('script[type="application/ld+json"]')
+      ).map((script) => script.textContent?.trim() || "");
+
       const nav = performance.getEntriesByType("navigation")[0];
 
       return {
@@ -134,6 +153,8 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
         viewportMeta: document.querySelector('meta[name="viewport"]')?.getAttribute("content") || "",
         canonical: document.querySelector('link[rel="canonical"]')?.getAttribute("href") || "",
         headings: h1s.map((h) => text(h)),
+        headingHierarchy,
+        jsonLdScripts,
         links,
         images,
         emptyLinkCount: emptyLinks.length,
@@ -145,7 +166,7 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
     });
 
     // Overview screenshot (top of the page, capped so the report stays readable).
-    const overviewFile = "page-overview.jpg";
+    const overviewFile = `page-${String(pageIndex).padStart(3, "0")}-overview.jpg`;
     await page.screenshot({
       path: path.join(outputDir, overviewFile),
       ...JPEG,
@@ -193,7 +214,8 @@ export const openInspectionSession = async (websiteUrl, { outputDir }) => {
 
         await page.waitForTimeout(150);
         counter += 1;
-        const file = `evidence-${String(counter).padStart(2, "0")}-${slug(f.code || f.title)}.jpg`;
+        evidenceIndex += 1;
+        const file = `evidence-${String(evidenceIndex).padStart(3, "0")}-${slug(f.code || f.title)}.jpg`;
         await page.screenshot({ path: path.join(outputDir, file), ...JPEG });
         f.screenshot = file;
         f.evidence = f.evidence || found.snippet || "";

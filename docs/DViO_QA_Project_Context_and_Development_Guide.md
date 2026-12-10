@@ -311,9 +311,10 @@ implemented.
 
 ## 9. Scanner design and current checks
 
-The scanner uses Playwright to load and inspect a website page. The
-implementation discussed is primarily a **single-page inspection**, not
-yet a complete crawler of every page on a website.
+The scanner uses Playwright to load and inspect pages declared in the
+website's `/sitemap.xml` file. It supports sitemap indexes and keeps the
+scanned page list bounded by `SITEMAP_MAX_PAGES` (500 by default). It does
+not perform general crawling outside sitemap declarations.
 
 ### Inspection data collected
 
@@ -796,7 +797,7 @@ registration/login → add website → run automated scan → save findings →
 view dashboard, scan history, and report.
 
 The proposed MVP includes authentication and owner-scoped website
-registration/listing, a Playwright-based starting-page inspection,
+registration/listing, Playwright-based sitemap-page inspection,
 repeatable SEO checks, canonical and heading checks, JSON-LD validation,
 image checks, and broken-link/server-error checks, MongoDB scan storage,
 and dashboard/report/history views. The current implementation is
