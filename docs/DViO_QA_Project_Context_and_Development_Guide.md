@@ -323,7 +323,7 @@ yet a complete crawler of every page on a website.
 -   links;
 -   images and their `alt` attributes.
 
-### QA checks discussed as implemented
+### QA checks in the proposed MVP
 
   -----------------------------------------------------------------------
   Area                                Checks
@@ -334,12 +334,34 @@ yet a complete crawler of every page on a website.
 
   Accessibility                       Missing or empty image `alt` text
 
+  Metadata                            Canonical URL, HTML language,
+                                      viewport metadata, and robots
+                                      metadata
+
+  Structured data                     JSON-LD presence, syntax,
+                                      `@context`, `@type`, and basic
+                                      schema structure
+
   Links / availability                Broken links returning 404 or 410;
                                       server errors in the 5xx range
   -----------------------------------------------------------------------
 
 Verify exact status handling, timeouts, redirects, and edge cases in the
 current scanner code and test against controlled pages.
+
+The MVP is intentionally limited to repeatable checks that do not require
+developer or business-team application knowledge. Responsive layout,
+mobile overflow, performance budgets, JavaScript console assertions,
+application workflows, form submissions, UI visual checks, and business
+rules are deferred. The current implementation must not describe these
+areas as completed MVP QA coverage.
+
+Detailed current gaps are documented in
+[docs/mvp-audit/01-current-gaps.md](./mvp-audit/01-current-gaps.md),
+the implementation plan is in
+[docs/mvp-audit/02-fixes-plan.md](./mvp-audit/02-fixes-plan.md),
+and the proposed MVP scope is in
+[docs/mvp-audit/03-proposed-mvp.md](./mvp-audit/03-proposed-mvp.md).
 
 ### Scan lifecycle
 
@@ -422,8 +444,11 @@ test of the current local repository.
                                                   discussed and
                                                   inspected.
 
-  Automated website scan  Implemented             Playwright-based
-                                                  scanner flow exists.
+  Automated website scan  Implemented, scope       Playwright-based
+                          limited                 scanner flow exists,
+                                                  but it currently
+                                                  inspects only the
+                                                  starting page.
 
   SEO checks              Implemented             Title, meta
                                                   description, and H1
@@ -451,6 +476,15 @@ test of the current local repository.
   Detailed report screen  Implemented             Selected scan report
                                                   view discussed.
 
+  JSON-LD / schema QA     Not implemented        No JSON-LD extraction
+                                                  or validation rules
+                                                  exist yet.
+
+  Bounded single-page      Implemented in         The current report
+  reporting               implementation          must clearly state
+                                                  scope and result
+                                                  limits.
+
   Settings                Incomplete              Placeholder.
 
   Multi-page discovery /  Planned                 Current scanner
@@ -472,6 +506,10 @@ test of the current local repository.
 
   Responsive QA           Planned / not confirmed Needs implementation
                                                   and test coverage.
+
+  UI / functionality QA   Explicitly deferred    Requires developer,
+                                                  for the MVP             business, or
+                                                                          product context.
 
   Performance testing     Planned / not confirmed Needs implementation
                                                   and test coverage.
@@ -532,12 +570,19 @@ starting the next.
 -   Fix dashboard navigation and empty/loading/error states.
 -   Add useful backend and frontend error messages.
 -   Add automated tests for the core workflow.
+-   Remove UI, functionality, responsive, performance, and application
+    workflow checks from the MVP report until those areas receive
+    explicit product, developer, or business sign-off.
+-   Add clear JSON-LD, canonical URL, heading hierarchy, image, and link
+    rule definitions.
 
 **Completion criteria:** A new user can register, sign in, add a
-website, run a scan, and view only their own results.
+website, run a single-page scan, receive understandable results, and
+view only their own results.
 
 ### Phase 2 --- Multi-page website discovery and inventory
 
+-   Do not begin this phase until the single-page MVP is tested.
 -   Start from the registered website's base URL.
 -   Discover internal pages safely and within configured limits.
 -   Normalize URLs and avoid duplicate pages.
@@ -591,6 +636,10 @@ richer SEO checks; - console errors and failed network requests; -
 broken image/resource checks; - forms and selected interactive behavior
 using safe test inputs.
 
+UI QA, application functionality, business-rule testing, and
+workflow-specific testing remain excluded until a developer or business
+team defines the expected behavior and test data.
+
 Document each check's detection rule, severity, false-positive
 limitations, and evidence.
 
@@ -618,14 +667,17 @@ limitations, and evidence.
 
 ## 13. Recommended priority order
 
-1.  Stabilize and test the current MVP.
+1.  Stabilize and test the single-page MVP.
 2.  Audit user and scan data isolation.
-3.  Implement multi-page discovery and page inventory.
-4.  Complete and verify issue-specific screenshots.
-5.  Complete and verify Word report generation/download.
-6.  Expand QA checks.
-7.  Improve dashboard, filtering, and scan comparisons.
-8.  Complete security and deployment hardening.
+3.  Replace generic scan errors with clear, classified errors.
+4.  Narrow the report to SEO, metadata, JSON-LD, links, and images.
+5.  Complete and verify issue-specific screenshots.
+6.  Complete and verify Word report generation/download.
+7.  Refactor dashboard navigation and states.
+8.  Add automated tests for ownership and scanner rules.
+9.  Implement bounded multi-page discovery and page inventory.
+10. Expand QA only with explicit scope and limitations.
+11. Complete security and deployment hardening.
 
 Avoid starting several large features at once. Make small changes and
 verify the application after each meaningful change.
@@ -701,6 +753,15 @@ Before treating the project as complete or production-ready, verify:
 -   every scan endpoint enforces website ownership;
 -   scan detail, report, screenshot, and download routes enforce
     authorization;
+-   failed scans display their actual reason in a user-friendly form;
+-   scan reports clearly state that they inspect a starting page and
+    not every page on a website;
+-   JSON-LD presence and syntax checks have a stable, documented rule;
+-   canonical URLs and heading hierarchy are evaluated consistently;
+-   link totals distinguish unique links, checked links, blocked links,
+    broken links, and not-checked links;
+-   UI QA, functionality QA, responsive QA, and performance QA are not
+    accidentally presented as complete MVP coverage;
 -   screenshot capture works for real findings and evidence is persisted
     correctly;
 -   Word report generation and download work end-to-end;
@@ -734,17 +795,18 @@ website intelligence platform. Its core workflow is user
 registration/login → add website → run automated scan → save findings →
 view dashboard, scan history, and report.
 
-The MVP discussed includes authentication, owner-scoped website
-registration/listing, Playwright-based page inspection, basic SEO checks
-(title, meta description, H1), image-alt accessibility checks,
-broken-link/server-error checks, MongoDB scan storage, and
-dashboard/report/history views. User testing reported successful
-registration and login. The scanner has been described as primarily
-single-page. Settings is incomplete. Multi-page discovery,
-issue-specific screenshots, downloadable Word reports, broader QA
-checks, dashboard improvements, and security/reliability hardening are
-future priorities. Screenshot and Word-report functionality must be
-treated as unverified until tested end-to-end.
+The proposed MVP includes authentication and owner-scoped website
+registration/listing, a Playwright-based starting-page inspection,
+repeatable SEO checks, canonical and heading checks, JSON-LD validation,
+image checks, and broken-link/server-error checks, MongoDB scan storage,
+and dashboard/report/history views. The current implementation is
+primarily single-page and must not be described as a complete website
+crawl. Settings is incomplete. UI QA, functionality QA, responsive QA,
+performance QA, application behavior, and business-rule QA are explicitly
+out of the proposed MVP unless the developer or business team defines
+their expected behavior. Multi-page discovery, screenshot persistence,
+and downloadable Word reports must be treated as unverified until tested
+end-to-end.
 
 When modifying the project, inspect the latest repository first,
 preserve working behavior, enforce ownership checks on every protected
