@@ -6,6 +6,12 @@ This document records the gaps found in the current implementation. It is not an
 
 ## Scanner scope
 
+## Resolution status
+
+The current implementation now discovers `/sitemap.xml`, supports sitemap indexes on the same website host, and inspects each unique declared page up to the configured limit.
+
+The default limit is 500 pages. Set `SITEMAP_MAX_PAGES` to change it. The report and `totalPages` must show the actual number inspected.
+
 ### Confirmed gap: only one page is inspected
 
 The current scan flow opens one Playwright browser session and calls `page.goto()` once for the registered website URL. Link checking checks destination URLs, but the scanner does not discover or navigate to other pages.

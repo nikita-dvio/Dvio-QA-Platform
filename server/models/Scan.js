@@ -38,16 +38,31 @@ const scanSchema = new mongoose.Schema(
 
     linkSummary: {
       totalLinks: { type: Number, default: 0 },
+      checkedLinks: { type: Number, default: 0 },
+      notCheckedLinks: { type: Number, default: 0 },
+      skippedLinks: { type: Number, default: 0 },
       workingLinks: { type: Number, default: 0 },
       brokenLinks: { type: Number, default: 0 },
       blockedLinks: { type: Number, default: 0 },
     },
 
+    pages: [
+      {
+        url: String,
+        finalUrl: String,
+        statusCode: Number,
+        title: String,
+        issueCount: { type: Number, default: 0 },
+        jsonLdTypes: [String],
+        screenshot: String,
+      },
+    ],
+
     findings: [
       {
         category: {
           type: String,
-          enum: ["Links", "SEO", "Accessibility", "Responsive", "Performance"],
+          enum: ["Links", "SEO", "Accessibility", "Structured Data", "Responsive", "Performance"],
           required: true,
         },
 

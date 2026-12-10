@@ -304,7 +304,10 @@ const handleStartScan = async (websiteId) => {
 
   } catch (error) {
     console.error("Scan failed:", error);
-    alert("Unable to start scan. Please check the backend terminal.");
+    alert(
+      error.response?.data?.message ||
+      "The website scan could not be completed."
+    );
   } finally {
     setScanningWebsiteId(null);
   }
@@ -645,6 +648,18 @@ const handleStartScan = async (websiteId) => {
       </div>
     </div>
 
+    <p className="finding-description">
+      Automated checks cover accessible pages declared in sitemap.xml.
+      The starting page is included even when it is not listed in the sitemap.
+    </p>
+
+    {selectedScan.status === "failed" && (
+      <p role="alert" className="login-error">
+        Scan could not be completed:{" "}
+        {selectedScan.errorMessage || "The website returned an unexpected scan error."}
+      </p>
+    )}
+
     <div className="stats-grid">
       <StatCard
         title="Total Issues"
@@ -667,6 +682,32 @@ const handleStartScan = async (websiteId) => {
         color="blue"
       />
     </div>
+
+    {(selectedScan.pages || []).length > 0 && (
+      <div className="page-overview">
+        <h3>Pages inspected</h3>
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>PAGE URL</th>
+                <th>HTTP STATUS</th>
+                <th>ISSUES</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selectedScan.pages.map((page, index) => (
+                <tr key={`${page.url}-${index}`}>
+                  <td>{page.url}</td>
+                  <td>{page.statusCode || "Failed"}</td>
+                  <td>{page.issueCount || 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
 
     {selectedScan.pageScreenshot && (
       <div className="page-overview">
@@ -705,7 +746,7 @@ const handleStartScan = async (websiteId) => {
   <h3>Findings</h3>
 
   <div className="category-filters">
-    {["All", "SEO", "Accessibility", "Links", "Responsive", "Performance"].map(
+    {["All", "SEO", "Structured Data", "Accessibility", "Links"].map(
       (category) => (
         <button
           key={category}

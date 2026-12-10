@@ -2,7 +2,7 @@
 
 ## MVP objective
 
-DViO QA will provide an authenticated, owner-scoped workflow for scanning and reporting repeatable automated checks for one starting page.
+DViO QA provides an authenticated, owner-scoped workflow for scanning and reporting repeatable automated checks across pages declared in `/sitemap.xml`.
 
 The MVP is not a complete website crawler and does not cover UI QA or application functionality.
 
@@ -12,8 +12,9 @@ The MVP is not a complete website crawler and does not cover UI QA or applicatio
 2. The user adds an HTTP or HTTPS website.
 3. The user starts a scan.
 4. The backend validates the URL and safely opens the page.
-5. The scanner inspects the rendered starting page.
-6. The scanner checks unique HTTP(S) links found on that page.
+5. The scanner discovers pages from `/sitemap.xml`, including sitemap indexes.
+6. The scanner inspects every accessible sitemap page within the configured limit.
+7. The scanner checks unique HTTP(S) links found on each inspected page.
 7. The scanner stores a scan summary and findings.
 8. The user views the result and downloadable Word report.
 

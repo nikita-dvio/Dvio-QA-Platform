@@ -79,9 +79,12 @@ const labelValue = (label, value) =>
  * <scanDir>/<fileName>. Returns the file name.
  */
 export const generateScanReport = async ({ scan, website, scanDir, fileName = "report.docx" }) => {
-  const findings = [...(scan.findings || [])].sort(
-    (a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)
-  );
+  const findings = [...(scan.findings || [])].sort((a, b) => {
+    const pageDiff = String(a.pageUrl || "").localeCompare(String(b.pageUrl || ""));
+    if (pageDiff !== 0) return pageDiff;
+    const severityDiff = ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity);
+    return severityDiff;
+  });
   const counts = Object.fromEntries(ORDER.map((s) => [s, findings.filter((f) => f.severity === s).length]));
   const date = new Date(scan.completedAt || scan.createdAt || Date.now());
   const dateText = date.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
@@ -138,8 +141,21 @@ export const generateScanReport = async ({ scan, website, scanDir, fileName = "r
 
   const ls = scan.linkSummary || {};
   body.push(
-    para([run("Link health: ", { bold: true, size: 21 }), run(`${ls.totalLinks ?? 0} unique links found · ${ls.workingLinks ?? 0} working · ${ls.brokenLinks ?? 0} broken · ${ls.blockedLinks ?? 0} blocked/skipped.`, { size: 21 })])
+    para([run("Link health: ", { bold: true, size: 21 }), run(`${ls.totalLinks ?? 0} unique links found · ${ls.checkedLinks ?? 0} checked · ${ls.workingLinks ?? 0} working · ${ls.brokenLinks ?? 0} broken · ${ls.blockedLinks ?? 0} blocked · ${ls.notCheckedLinks ?? 0} not checked · ${ls.skippedLinks ?? 0} skipped.`, { size: 21 })]),
+    para([run("Scan scope: ", { bold: true, size: 20 }), run("Automated checks cover every accessible page declared in sitemap.xml, where a sitemap was available.", { size: 20, color: "64748B" })], { spacing: { after: 160 } })
   );
+
+  if ((scan.pages || []).length > 0) {
+    body.push(
+      new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 160, after: 80 }, children: [run("Pages inspected", { bold: true, size: 24 })] })
+    );
+    for (const page of scan.pages) {
+      body.push(para([
+        run(String(page.url), { size: 19, color: "2563EB" }),
+        run(`  ·  HTTP ${page.statusCode || "—"}  ·  ${page.issueCount || 0} issue(s)`, { size: 19 }),
+      ]));
+    }
+  }
 
   const overview = scan.pageScreenshot ? await readImage(path.join(scanDir, scan.pageScreenshot)) : null;
   if (overview) {
@@ -158,9 +174,19 @@ export const generateScanReport = async ({ scan, website, scanDir, fileName = "r
   }
 
   let n = 0;
+  let currentFindingPage = "";
   for (const f of findings) {
     n += 1;
     const sev = SEVERITY[f.severity] || SEVERITY.info;
+    const findingPage = f.pageUrl || f.elementUrl || "Page not specified";
+    if (findingPage !== currentFindingPage) {
+      currentFindingPage = findingPage;
+      body.push(new Paragraph({
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 240, after: 80 },
+        children: [run(`Page: ${findingPage}`, { bold: true, size: 24, color: "2563EB" })],
+      }));
+    }
 
     body.push(
       new Paragraph({
@@ -214,7 +240,7 @@ export const generateScanReport = async ({ scan, website, scanDir, fileName = "r
   }
 
   body.push(
-    new Paragraph({ spacing: { before: 400 }, children: [run("Automated checks cover a single page and cannot replace manual testing. Findings that are listed once are de-duplicated; the Occurrences value shows how many times the same issue appears.", { italics: true, size: 18, color: "64748B" })] })
+    new Paragraph({ spacing: { before: 400 }, children: [run("Automated checks cover accessible pages declared in sitemap.xml. Findings are grouped by their affected page and de-duplicated within that page.", { italics: true, size: 18, color: "64748B" })] })
   );
 
   const doc = new Document({

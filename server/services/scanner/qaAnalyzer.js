@@ -20,7 +20,12 @@ const hostOf = (url) => {
 export const dedupeFindings = (findings) => {
   const seen = new Map();
   for (const f of findings) {
-    const key = [f.code || f.title, f.elementUrl || "", f.category].join("|");
+    const key = [
+      f.code || f.title,
+      f.elementUrl || "",
+      f.pageUrl || "",
+      f.category,
+    ].join("|");
     const existing = seen.get(key);
     if (!existing) {
       seen.set(key, f);
@@ -112,6 +117,171 @@ export const analyzeWebsite = async (websiteData) => {
     });
   }
 
+  const headingHierarchy = websiteData.headingHierarchy || [];
+  if (headingHierarchy.length > 1) {
+    const skippedLevels = [];
+    let previousLevel = 0;
+    headingHierarchy.forEach((heading, index) => {
+      if (index === 0) {
+        previousLevel = heading.level;
+        return;
+      }
+      if (heading.level > previousLevel + 1) {
+        skippedLevels.push({
+          from: previousLevel,
+          to: heading.level,
+          text: heading.text,
+        });
+      }
+      previousLevel = heading.level;
+    });
+
+    if (skippedLevels.length > 0) {
+      add({
+        code: "heading-level-skipped",
+        category: "SEO",
+        severity: "low",
+        title: "Heading hierarchy skips one or more levels",
+        description: "A lower-level heading follows a heading that is two or more levels higher. This may make page structure harder to understand.",
+        affectedCount: skippedLevels.length,
+        evidence: skippedLevels
+          .slice(0, 5)
+          .map((item) => `H${item.from} -> H${item.to}: ${item.text || "(empty)"}`)
+          .join("\n"),
+        recommendation: "Use heading levels in sequence, for example H1, then H2, then H3.",
+      });
+    }
+  }
+
+  if (!websiteData.canonical) {
+    add({
+      code: "missing-canonical",
+      category: "SEO",
+      severity: "medium",
+      title: "Canonical URL is missing",
+      description: "The page does not declare a canonical URL, so search engines may need to infer the preferred page address.",
+      evidence: '<link rel="canonical"> was not found in the document <head>.',
+      recommendation: "Add a canonical link that points to the preferred version of this page.",
+    });
+  } else {
+    try {
+      const canonicalUrl = new URL(websiteData.canonical, pageUrl);
+      const pageUrlWithoutHash = new URL(pageUrl);
+      pageUrlWithoutHash.hash = "";
+      canonicalUrl.hash = "";
+      const canonicalNormalized = canonicalUrl.href.replace(/\/$/, "");
+      const pageNormalized = pageUrlWithoutHash.href.replace(/\/$/, "");
+      if (canonicalNormalized !== pageNormalized) {
+        add({
+          code: "canonical-different-page",
+          category: "SEO",
+          severity: "medium",
+          title: "Canonical URL points to a different page",
+          description: "The declared canonical URL does not match the currently inspected page URL.",
+          evidence: `Rendered page: ${pageNormalized}\nCanonical: ${canonicalNormalized}`,
+          recommendation: "Use the preferred final page URL in the canonical link unless this page intentionally represents duplicate content.",
+        });
+      }
+    } catch {
+      add({
+        code: "invalid-canonical",
+        category: "SEO",
+        severity: "medium",
+        title: "Canonical URL is invalid",
+        description: "The canonical link cannot be interpreted as a valid URL.",
+        evidence: `Canonical value: ${websiteData.canonical}`,
+        recommendation: "Replace the canonical value with an absolute or valid relative HTTP(S) URL.",
+      });
+    }
+  }
+
+  const jsonLdScripts = websiteData.jsonLdScripts || [];
+  if (jsonLdScripts.length > 0) {
+    const detectedTypes = new Set();
+
+    jsonLdScripts.forEach((raw, index) => {
+      if (!raw) {
+        add({
+          code: "jsonld-empty",
+          category: "Structured Data",
+          severity: "medium",
+          title: "JSON-LD block is empty",
+          description: `JSON-LD block ${index + 1} is empty and provides no structured-data meaning.`,
+          evidence: `JSON-LD block ${index + 1} has no content.`,
+          recommendation: "Remove the empty block or add valid structured data.",
+        });
+        return;
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (error) {
+        add({
+          code: "jsonld-invalid-json",
+          category: "Structured Data",
+          severity: "high",
+          title: "JSON-LD contains invalid JSON",
+          description: `JSON-LD block ${index + 1} cannot be parsed because it contains invalid JSON syntax.`,
+          evidence: `JSON parsing error: ${error.message}`,
+          recommendation: "Fix the JSON-LD syntax, then validate it again.",
+        });
+        return;
+      }
+
+      const roots = Array.isArray(parsed) ? parsed : [parsed];
+      roots.forEach((root) => {
+        if (!root || typeof root !== "object" || Array.isArray(root)) return;
+
+        if (!root["@context"]) {
+          add({
+            code: "jsonld-missing-context",
+            category: "Structured Data",
+            severity: "medium",
+            title: "JSON-LD is missing @context",
+            description: `JSON-LD block ${index + 1} does not declare an @context.`,
+            evidence: "A top-level @context property was not found.",
+            recommendation: 'Add a context such as "@context": "https://schema.org".',
+          });
+        }
+
+        const graph = Array.isArray(root["@graph"]) ? root["@graph"] : [root];
+        graph.forEach((node) => {
+          if (!node || typeof node !== "object") return;
+          if (!node["@type"]) {
+            add({
+              code: "jsonld-missing-type",
+              category: "Structured Data",
+              severity: "medium",
+              title: "JSON-LD node is missing @type",
+              description: `JSON-LD block ${index + 1} contains a structured-data node without an @type.`,
+              evidence: "A structured-data object had no @type property.",
+              recommendation: "Add the appropriate schema.org @type to each structured-data node.",
+            });
+            return;
+          }
+
+          const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"]];
+          types.forEach((type) => {
+            if (typeof type === "string") detectedTypes.add(type);
+          });
+        });
+      });
+    });
+
+    if (detectedTypes.size > 0) {
+      add({
+        code: "jsonld-types-detected",
+        category: "Structured Data",
+        severity: "info",
+        title: "JSON-LD schema types detected",
+        description: "Valid JSON-LD nodes with detected schema types were found.",
+        evidence: [...detectedTypes].join(", "),
+        recommendation: "Confirm that the detected schema types match the purpose and content of this page.",
+      });
+    }
+  }
+
   /* ---------------- Accessibility ---------------- */
   if (!websiteData.lang) {
     add({
@@ -142,6 +312,21 @@ export const analyzeWebsite = async (websiteData) => {
     });
   }
 
+  const brokenImages = (websiteData.images || []).filter((img) => img.broken);
+  if (brokenImages.length > 0) {
+    const sources = [...new Set(brokenImages.map((img) => img.src).filter(Boolean))];
+    add({
+      code: "broken-images",
+      category: "Accessibility",
+      severity: "high",
+      title: "Images failed to load",
+      description: `${plural(brokenImages.length, "image failed", "images failed")} to load or returned a missing image resource.`,
+      affectedCount: brokenImages.length,
+      evidence: sources.slice(0, 5).join("\n") + (sources.length > 5 ? `\n…and ${sources.length - 5} more` : ""),
+      recommendation: "Restore or replace the missing image files and update incorrect image URLs.",
+    });
+  }
+
   if (websiteData.emptyLinkCount > 0) {
     add({
       code: "links-without-name",
@@ -153,87 +338,6 @@ export const analyzeWebsite = async (websiteData) => {
       evidence: "Anchors with no text, aria-label, title or labelled image.",
       recommendation: "Add descriptive link text or an aria-label (e.g. aria-label=\"Open Instagram profile\").",
       target: { type: "issue", code: "empty-link" },
-    });
-  }
-
-  if (websiteData.unnamedButtonCount > 0) {
-    add({
-      code: "buttons-without-name",
-      category: "Accessibility",
-      severity: "medium",
-      title: "Buttons without accessible name",
-      description: `${plural(websiteData.unnamedButtonCount, "button has", "buttons have")} no text or aria-label (icon-only buttons are a common cause).`,
-      affectedCount: websiteData.unnamedButtonCount,
-      evidence: "Buttons with no text, aria-label, title or labelled image.",
-      recommendation: "Give every icon-only button an aria-label that describes its action.",
-      target: { type: "issue", code: "button-no-name" },
-    });
-  }
-
-  if (websiteData.unlabeledFieldCount > 0) {
-    add({
-      code: "form-fields-without-label",
-      category: "Accessibility",
-      severity: "high",
-      title: "Form fields without labels",
-      description: `${plural(websiteData.unlabeledFieldCount, "form field has", "form fields have")} no associated label. Users of assistive technology cannot tell what to enter.`,
-      affectedCount: websiteData.unlabeledFieldCount,
-      evidence: "Inputs with no <label for>, wrapping <label>, aria-label or title.",
-      recommendation: "Associate each field with a <label for=\"…\"> or add an aria-label.",
-      target: { type: "issue", code: "input-no-label" },
-    });
-  }
-
-  /* ---------------- Responsive ---------------- */
-  if (!websiteData.viewportMeta) {
-    add({
-      code: "missing-viewport",
-      category: "Responsive",
-      severity: "high",
-      title: "Viewport meta tag is missing",
-      description: "Without a viewport meta tag, mobile browsers render the page at desktop width and shrink it, making text tiny.",
-      evidence: '<meta name="viewport"> was not found in the document <head>.',
-      recommendation: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">.',
-    });
-  }
-
-  /* ---------------- Performance & errors ---------------- */
-  if (websiteData.loadTimeMs > 4000) {
-    add({
-      code: "slow-load",
-      category: "Performance",
-      severity: "medium",
-      title: "Slow page load",
-      description: `The page took about ${(websiteData.loadTimeMs / 1000).toFixed(1)} seconds to finish loading. Pages above 4 seconds lose a large share of visitors.`,
-      evidence: `Load event completed after ${websiteData.loadTimeMs} ms.`,
-      recommendation: "Compress images, defer non-critical scripts and enable caching/CDN delivery.",
-    });
-  }
-
-  if (websiteData.consoleErrors?.length > 0) {
-    add({
-      code: "console-errors",
-      category: "Performance",
-      severity: "medium",
-      title: "JavaScript errors in the browser console",
-      description: `${plural(websiteData.consoleErrors.length, "distinct error was", "distinct errors were")} logged while the page loaded. These can break features for visitors.`,
-      affectedCount: websiteData.consoleErrors.length,
-      evidence: websiteData.consoleErrors.slice(0, 5).join("\n"),
-      recommendation: "Open the browser developer console, reproduce the errors and fix the failing scripts.",
-    });
-  }
-
-  const failedAssets = (websiteData.failedRequests || []).filter((r) => r.type !== "document");
-  if (failedAssets.length > 0) {
-    add({
-      code: "failed-resources",
-      category: "Performance",
-      severity: "medium",
-      title: "Page resources failed to load",
-      description: `${plural(failedAssets.length, "resource", "resources")} (images, scripts, styles or fonts) returned an HTTP error while the page loaded.`,
-      affectedCount: failedAssets.length,
-      evidence: failedAssets.slice(0, 5).map((r) => `HTTP ${r.status} · ${r.type} · ${r.url}`).join("\n"),
-      recommendation: "Fix or remove the references to missing files so the page loads completely.",
     });
   }
 

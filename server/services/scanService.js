@@ -5,6 +5,40 @@ import { openInspectionSession } from "./scanner/websiteInspector.js";
 import { analyzeWebsite, dedupeFindings } from "./scanner/qaAnalyzer.js";
 import { generateScanReport } from "./reportGenerator.js";
 import { scanDirectory } from "../utils/scanFiles.js";
+import { discoverSitemapPages } from "./scanner/sitemapCrawler.js";
+
+const mergeLinkReports = (reports) => {
+  const uniqueResults = new Map();
+  let skippedLinks = 0;
+
+  reports.forEach((report) => {
+    skippedLinks += report.skippedLinks || 0;
+    (report.results || []).forEach((result) => {
+      const key = result.url;
+      const existing = uniqueResults.get(key);
+      if (existing) {
+        existing.occurrences = (existing.occurrences || 1) + (result.occurrences || 1);
+        if (!existing.text && result.text) existing.text = result.text;
+      } else {
+        uniqueResults.set(key, { ...result });
+      }
+    });
+  });
+
+  const results = [...uniqueResults.values()];
+  const count = (status) => results.filter((result) => result.status === status).length;
+
+  return {
+    totalLinks: results.length,
+    checkedLinks: results.length,
+    notCheckedLinks: reports.reduce((sum, report) => sum + (report.notCheckedLinks || 0), 0),
+    skippedLinks,
+    workingLinks: count("working"),
+    brokenLinks: count("broken_link"),
+    blockedLinks: count("blocked"),
+    results,
+  };
+};
 
 export const executeScan = async (websiteId, userId) => {
   let scan;
@@ -25,50 +59,83 @@ export const executeScan = async (websiteId, userId) => {
     });
     const scanDir = scanDirectory(scan._id);
 
-    // 3. Inspect the page and keep the browser open for evidence capture.
+    // 3. Discover all pages declared in the website's sitemap.
+    const sitemap = await discoverSitemapPages(
+      website.url,
+      Number.parseInt(process.env.SITEMAP_MAX_PAGES || "500", 10)
+    );
+
+    // 4. Inspect every sitemap page and keep the browser open for evidence.
     session = await openInspectionSession(website.url, { outputDir: scanDir });
-    const websiteData = await session.inspect();
+    const findings = [];
+    const linkReports = [];
+    const pages = [];
 
-    // 4. Analyse (rules + link checks, de-duplicated).
-    const report = await analyzeWebsite(websiteData);
-    let findings = report.findings;
+    for (const pageUrl of sitemap.urls) {
+      try {
+        const websiteData = await session.inspect(pageUrl);
+        const report = await analyzeWebsite(websiteData);
+        const pageFindings = report.findings.map((finding) => ({
+          ...finding,
+          pageUrl: finding.pageUrl || websiteData.finalUrl,
+        }));
 
-    // 5. Screenshots: highlight each problem on the real page.
-    await session.captureEvidence(findings);
+        await session.captureEvidence(pageFindings);
+        findings.push(...pageFindings);
+        linkReports.push(report.linkReport);
 
-    // 6. Mobile layout check (adds a Responsive finding with its own screenshot).
-    try {
-      const mobile = await session.checkResponsive();
-      if (mobile.overflow > 2) {
-        findings.push({
-          code: "mobile-horizontal-scroll",
-          category: "Responsive",
+        const issueCount = pageFindings.length;
+        pages.push({
+          url: pageUrl,
+          finalUrl: websiteData.finalUrl,
+          statusCode: websiteData.statusCode,
+          title: websiteData.title,
+          issueCount,
+          jsonLdTypes: [...new Set(
+            pageFindings
+              .filter((finding) => finding.code === "jsonld-types-detected")
+              .flatMap((finding) => String(finding.evidence || "").split(",").map((value) => value.trim()).filter(Boolean))
+          )],
+          screenshot: websiteData.overviewScreenshot,
+        });
+      } catch (pageError) {
+        const failedFinding = {
+          code: "page-inspection-failed",
+          category: "Links",
           severity: "high",
-          title: "Page scrolls sideways on mobile",
-          description: `At a phone width of 375 px the content is ${mobile.overflow}px wider than the screen, forcing visitors to scroll horizontally.`,
-          evidence: mobile.culprit ? `First overflowing element: ${mobile.culprit}` : "Document is wider than the viewport.",
-          recommendation: "Use responsive widths (max-width: 100%), wrap long content and test the layout on small screens.",
-          screenshot: mobile.screenshot,
-          pageUrl: websiteData.finalUrl,
+          title: "Sitemap page could not be inspected",
+          description: "The page declared in sitemap.xml could not be loaded by the browser.",
           affectedCount: 1,
+          pageUrl,
+          evidence: pageError.message,
+          recommendation: "Check the URL, server availability, HTTPS certificate, redirect, and bot access.",
+        };
+        findings.push(failedFinding);
+        pages.push({
+          url: pageUrl,
+          finalUrl: pageUrl,
+          statusCode: null,
+          title: "",
+          issueCount: 1,
+          jsonLdTypes: [],
+          screenshot: null,
         });
       }
-    } catch (err) {
-      console.warn("Responsive check skipped:", err.message);
     }
 
     await session.close();
     session = null;
 
-    // 7. Final de-duplication + clean transient fields.
-    findings = dedupeFindings(findings).map(({ target, ...rest }) => rest);
+    // 5. De-duplicate within each page, preserving separate page-level findings.
+    let finalFindings = dedupeFindings(findings).map(({ target, ...rest }) => rest);
+    const linkReport = mergeLinkReports(linkReports);
 
-    const count = (sev) => findings.filter((f) => f.severity === sev).length;
+    const count = (sev) => finalFindings.filter((f) => f.severity === sev).length;
 
     scan.summary = {
-      totalPages: 1,
-      totalIssues: findings.length,
-      imageIssues: findings
+      totalPages: pages.length,
+      totalIssues: finalFindings.length,
+      imageIssues: finalFindings
         .filter((f) => f.code === "images-missing-alt")
         .reduce((sum, f) => sum + (f.affectedCount || 1), 0),
       criticalIssues: count("critical"),
@@ -77,17 +144,21 @@ export const executeScan = async (websiteId, userId) => {
     };
 
     scan.linkSummary = {
-      totalLinks: report.linkReport.totalLinks,
-      workingLinks: report.linkReport.workingLinks,
-      brokenLinks: report.linkReport.brokenLinks,
-      blockedLinks: report.linkReport.blockedLinks,
+      totalLinks: linkReport.totalLinks,
+      checkedLinks: linkReport.checkedLinks,
+      notCheckedLinks: linkReport.notCheckedLinks,
+      skippedLinks: linkReport.skippedLinks,
+      workingLinks: linkReport.workingLinks,
+      brokenLinks: linkReport.brokenLinks,
+      blockedLinks: linkReport.blockedLinks,
     };
 
-    scan.findings = findings.map((item) => ({
+    scan.pages = pages;
+    scan.findings = finalFindings.map((item) => ({
       ...item,
-      pageUrl: item.pageUrl || websiteData.finalUrl,
+      pageUrl: item.pageUrl || pages[0]?.finalUrl,
     }));
-    scan.pageScreenshot = websiteData.overviewScreenshot;
+    scan.pageScreenshot = pages[0]?.screenshot || null;
     scan.status = "completed";
     scan.completedAt = new Date();
 
